@@ -8,7 +8,7 @@ using Ddts.Domain.Users;
 
 namespace Ddts.UnitTests.Domain;
 
-/// <summary>Kullanıcı hesabı, danışan profili, bildirim izinleri (UT-11), ölçüm ve öğün fotoğrafı (UT-10).</summary>
+/// <summary>Kullanıcı hesabı, danışan profili, bildirim izinleri (UT-11), ölçüm, öğün fotoğrafı (UT-10) ve plan dışı yemek (UT-14).</summary>
 public sealed class KullaniciVeDanisanTests
 {
     [Fact]
@@ -197,4 +197,22 @@ public sealed class KullaniciVeDanisanTests
         Assert.NotNull(kayit.Photo);
         Assert.Throws<DomainException>(() => kayit.AttachPhoto(PhotoInfo.Create("meal-photos/2.jpg", "image/jpeg", 1000)));
     }
+
+    [Fact]
+    public void Plan_disi_yemek_adi_kirpilir_enerji_ve_not_istege_baglidir()
+    {
+        var yemek = new ExtraMeal(Guid.NewGuid(), new DateOnly(2026, 12, 1), "  Simit ", null, "  ");
+
+        Assert.Equal("Simit", yemek.Name);
+        Assert.Null(yemek.EnergyKcal);
+        Assert.Null(yemek.Note);
+    }
+
+    [Theory]
+    [InlineData("", 100)]
+    [InlineData("   ", 100)]
+    [InlineData("Simit", -1)]
+    [InlineData("Simit", 5001)]
+    public void Plan_disi_yemekte_bos_ad_ve_sinir_disi_enerji_reddedilir(string ad, int kcal) =>
+        Assert.Throws<DomainException>(() => new ExtraMeal(Guid.NewGuid(), new DateOnly(2026, 12, 1), ad, kcal, null));
 }
