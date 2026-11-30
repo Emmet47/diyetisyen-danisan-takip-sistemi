@@ -185,14 +185,12 @@ class SessionApi {
   Future<Object?> put(String path, Object body) =>
       _guard(() => api.send('PUT', path, token: token, body: body));
 
+  Future<Object?> delete(String path) =>
+      _guard(() => api.send('DELETE', path, token: token));
+
   Future<Object?> upload(String path, Uint8List bytes, String filename) =>
       _guard(
-        () => api.upload(
-          path,
-          token: token,
-          bytes: bytes,
-          filename: filename,
-        ),
+        () => api.upload(path, token: token, bytes: bytes, filename: filename),
       );
 
   Future<Object?> _guard(Future<Object?> Function() call) async {

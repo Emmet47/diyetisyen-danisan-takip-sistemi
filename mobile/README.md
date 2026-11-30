@@ -40,9 +40,10 @@ Danışanın öğünlerini, ölçümlerini, randevularını ve bildirimlerini ta
 | Ekran | Modül | Uç noktalar |
 | --- | --- | --- |
 | Giriş, "Şifremi unuttum" | A (UC-02, UC-03) | /api/auth/login, /api/auth/forgot-password, /api/me/profile |
-| KVKK aydınlatma metni | gereksinimler 2.5 | girişten sonra her seferinde gösterilir |
+| KVKK aydınlatma metni | gereksinimler 2.5 | hesap başına yalnızca ilk girişte gösterilir; onay cihazda saklanır (uygulama silinirse yeniden sorulur) |
 | Bugün, Diyet listem | E (UC-25, FR-E5) | /api/me/meals/today, /api/me/plan |
 | Öğün kaydı + fotoğraf, Günlük | G (UC-26, UC-27, sd-5) | /api/me/meal-logs, /api/me/meal-logs/{id}/photo, /api/meal-logs/{id}/photo-url |
+| Plan dışı yemek ekleme (Bugün ekranı, Günlük geçmişi) | G | /api/me/extra-meals, /api/me/foods, /api/me/meals/today |
 | Gelişim | C (UC-28, FR-C4) | /api/me/measurements |
 | Randevular | I (UC-29, UC-30, sd-7) | /api/me/available-slots, /api/me/appointments |
 | Bildirimler ve izinler | J (UC-31) | /api/notifications, /api/me/notification-settings |

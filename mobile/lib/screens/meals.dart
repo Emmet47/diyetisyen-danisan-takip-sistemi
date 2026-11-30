@@ -11,6 +11,7 @@ import '../core/format.dart';
 import '../core/nutrition.dart';
 import '../features/meals/meal_models.dart';
 import '../ui.dart';
+import 'extra_meal_editor.dart';
 
 /// Kaydedilen öğünün tahmini payı: Yedim = tamamı, Kısmen = yarısı (FR-K3'teki
 /// plan uyumu tanımıyla aynı ağırlık), Yemedim = hiç.
@@ -23,6 +24,10 @@ double _share(MealStatus? status) => switch (status) {
 Nutrition _sum(Iterable<Nutrition> values) =>
     values.fold(const Nutrition(0, 0, 0), (total, item) => total + item);
 
+/// Plan dışı yemeklerin toplam enerjisi (girilmeyenler 0 sayılır).
+double _extraKcal(Iterable<ExtraMeal> extras) =>
+    extras.fold(0.0, (total, extra) => total + (extra.energyKcal ?? 0));
+
 /// Bugünün planlı öğünleri ve kayıtları (UC-25, FR-E5).
 class TodayScreen extends StatelessWidget {
   const TodayScreen({
@@ -31,12 +36,16 @@ class TodayScreen extends StatelessWidget {
     required this.onMealTap,
     required this.onOpenPlan,
     required this.onRefresh,
+    required this.onAddExtra,
+    required this.onDeleteExtra,
   });
 
   final TodayMeals today;
   final ValueChanged<TodayMeal> onMealTap;
   final VoidCallback onOpenPlan;
   final Future<void> Function() onRefresh;
+  final VoidCallback onAddExtra;
+  final ValueChanged<ExtraMeal> onDeleteExtra;
 
   @override
   Widget build(BuildContext context) {
@@ -47,10 +56,39 @@ class TodayScreen extends StatelessWidget {
         (row) => row.meal.totals.portion(_share(row.log?.status) * 100),
       ),
     );
-    final remaining = target.kcal - total.kcal;
-    final ratio = target.kcal == 0 ? 0.0 : total.kcal / target.kcal;
+    final extraKcal = _extraKcal(today.extraMeals);
+    final intake = total.kcal + extraKcal;
+    final remaining = target.kcal - intake;
+    final ratio = target.kcal == 0 ? 0.0 : intake / target.kcal;
     final logged = today.meals.where((row) => row.log != null).length;
     final heading = Theme.of(context).textTheme.titleMedium;
+    final extraSection = <Widget>[
+      const SizedBox(height: 12),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(child: Text('Plan dışı yemekler', style: heading)),
+          TextButton.icon(
+            onPressed: onAddExtra,
+            icon: const Icon(Icons.add_circle_outline),
+            label: const Text('Yemek ekle'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      if (today.extraMeals.isEmpty)
+        const Panel(
+          child: Text(
+            'Planında olmayan bir şey mi yedin? Ekle; diyetisyenin de görür.',
+            style: TextStyle(color: muted, fontSize: 12),
+          ),
+        )
+      else
+        for (final extra in today.extraMeals) ...[
+          _ExtraMealTile(extra: extra, onDelete: () => onDeleteExtra(extra)),
+          const SizedBox(height: 8),
+        ],
+    ];
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
@@ -71,7 +109,7 @@ class TodayScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (!today.hasPlan)
+          if (!today.hasPlan) ...[
             const Panel(
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -81,8 +119,9 @@ class TodayScreen extends StatelessWidget {
                   'Diyetisyenin planını yayımlayınca öğünlerin burada görünür.',
                 ),
               ),
-            )
-          else ...[
+            ),
+            ...extraSection,
+          ] else ...[
             Panel(
               radius: 18,
               child: Column(
@@ -108,7 +147,7 @@ class TodayScreen extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: _EnergyValue(energyLabel(total.kcal), 'Alınan'),
+                        child: _EnergyValue(energyLabel(intake), 'Alınan'),
                       ),
                       Expanded(
                         flex: 2,
@@ -138,7 +177,8 @@ class TodayScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${energyLabel(total.kcal)} kcal alındı · Planın %${(ratio * 100).round()}’i',
+                    '${energyLabel(intake)} kcal alındı · Planın %${(ratio * 100).round()}’i'
+                    '${extraKcal > 0 ? ' · ${energyLabel(extraKcal)} kcal plan dışı' : ''}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: muted, fontSize: 12),
                   ),
@@ -161,7 +201,8 @@ class TodayScreen extends StatelessWidget {
               if (index > 0) const SizedBox(height: 8),
               _MealTile(row: row, index: index, onTap: () => onMealTap(row)),
             ],
-            const SizedBox(height: 12),
+            ...extraSection,
+            const SizedBox(height: 4),
             Panel(
               child: Column(
                 children: [
@@ -212,12 +253,75 @@ class TodayScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Alınan değerler planlı porsiyonlara göre tahminidir (Kısmen yedim = yarısı). '
+              'Alınan değerler planlı porsiyonlara göre tahminidir (Kısmen yedim = yarısı); '
+              'plan dışı yemekler yalnızca girdiğin kcal kadar eklenir. '
               'Hesaplamalar profesyonel değerlendirme yerine geçmez.',
               style: TextStyle(color: muted, fontSize: 11),
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Planda olmayan, danışanın eklediği bir yemek; silinebilir.
+class _ExtraMealTile extends StatelessWidget {
+  const _ExtraMealTile({required this.extra, required this.onDelete});
+  final ExtraMeal extra;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final kcal = extra.energyKcal;
+    final note = extra.note;
+    return Panel(
+      radius: 14,
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        contentPadding: const EdgeInsets.only(left: 12, right: 4),
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: const Color(0xfffff3e0),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Icon(Icons.fastfood_outlined, size: 22, color: teal),
+        ),
+        title: Text(
+          extra.name,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          [
+            'Plan dışı',
+            if (extra.portionName != null && extra.portionCount != null)
+              '${quantityLabel(extra.portionCount!)} × ${extra.portionName}'
+                  '${extra.grams == null ? '' : ' (${quantityLabel(extra.grams!)} g)'}',
+            if (note != null && note.isNotEmpty) note,
+          ].join(' · '),
+          style: const TextStyle(fontSize: 12, color: muted),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (kcal != null)
+              Text(
+                '${energyLabel(kcal)} kcal',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: teal,
+                ),
+              ),
+            IconButton(
+              tooltip: '${extra.name} yemeğini sil',
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline, size: 20),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -279,7 +383,11 @@ class _EnergyArc extends CustomPainter {
 }
 
 class _MealTile extends StatelessWidget {
-  const _MealTile({required this.row, required this.index, required this.onTap});
+  const _MealTile({
+    required this.row,
+    required this.index,
+    required this.onTap,
+  });
   final TodayMeal row;
   final int index;
   final VoidCallback onTap;
@@ -405,6 +513,7 @@ class DiaryScreen extends StatefulWidget {
 
 class _DiaryScreenState extends State<DiaryScreen> {
   List<MealLog>? _logs;
+  List<ExtraMeal> _extras = const [];
   Map<String, PlanMeal> _meals = const {};
   String? _error;
 
@@ -424,11 +533,15 @@ class _DiaryScreenState extends State<DiaryScreen> {
     try {
       final plan = await widget.api.plan();
       final logs = await widget.api.logs();
+      final extras = await widget.api.extras();
       if (!mounted) return;
       setState(() {
         _error = null;
         _logs = logs;
-        _meals = {for (final meal in plan?.meals ?? <PlanMeal>[]) meal.id: meal};
+        _extras = extras;
+        _meals = {
+          for (final meal in plan?.meals ?? <PlanMeal>[]) meal.id: meal,
+        };
       });
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -440,13 +553,33 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final today = widget.today;
     final date = today.date;
     final done = today.meals.where((row) => row.log != null).length;
+    final extraKcal = _extraKcal(today.extraMeals);
     final logged = _sum(
       today.meals.map(
         (row) => row.meal.totals.portion(_share(row.log?.status) * 100),
       ),
     );
-    final history = [...?_logs]
-      ..sort((a, b) => b.logDate.compareTo(a.logDate));
+    final history =
+        <({DateTime date, String title, String? note, String trailing})>[
+          for (final log in _logs ?? <MealLog>[])
+            (
+              date: log.logDate,
+              title: _meals[log.mealId]?.name ?? 'Öğün',
+              note: log.note,
+              trailing: log.hasPhoto
+                  ? '${log.status.label} · Fotoğraf'
+                  : log.status.label,
+            ),
+          for (final extra in _extras)
+            (
+              date: extra.logDate,
+              title: extra.name,
+              note: extra.note,
+              trailing: extra.energyKcal == null
+                  ? 'Plan dışı'
+                  : 'Plan dışı · ${energyLabel(extra.energyKcal!)} kcal',
+            ),
+        ]..sort((a, b) => b.date.compareTo(a.date));
     final error = _error;
     return RefreshIndicator(
       onRefresh: _load,
@@ -476,7 +609,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '${energyLabel(logged.kcal)} kcal',
+                      '${energyLabel(logged.kcal + extraKcal)} kcal',
                       style: const TextStyle(
                         color: teal,
                         fontWeight: FontWeight.bold,
@@ -484,6 +617,11 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     ),
                   ],
                 ),
+                if (today.extraMeals.isNotEmpty)
+                  Text(
+                    '${today.extraMeals.length} plan dışı yemek dahil',
+                    style: const TextStyle(color: muted, fontSize: 12),
+                  ),
               ],
             ),
           ),
@@ -516,7 +654,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
               child: Column(
                 children: [
                   Text(error),
-                  TextButton(onPressed: _load, child: const Text('Tekrar dene')),
+                  TextButton(
+                    onPressed: _load,
+                    child: const Text('Tekrar dene'),
+                  ),
                 ],
               ),
             )
@@ -528,22 +669,20 @@ class _DiaryScreenState extends State<DiaryScreen> {
             Panel(
               child: Column(
                 children: [
-                  for (final log in history)
+                  for (final entry in history)
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: Text(_meals[log.mealId]?.name ?? 'Öğün'),
+                      title: Text(entry.title),
                       subtitle: Text(
                         [
-                          '${dayLabel(log.logDate)} ${weekdays[log.logDate.weekday - 1]}',
-                          if (log.note case final note? when note.isNotEmpty)
+                          '${dayLabel(entry.date)} ${weekdays[entry.date.weekday - 1]}',
+                          if (entry.note case final note? when note.isNotEmpty)
                             note,
                         ].join(' · '),
                       ),
                       trailing: Text(
-                        log.hasPhoto
-                            ? '${log.status.label} · Fotoğraf'
-                            : log.status.label,
+                        entry.trailing,
                         style: const TextStyle(color: teal),
                       ),
                     ),
@@ -689,10 +828,11 @@ class _Portions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    String nameOf(String? id) => meal.items
-        .where((item) => item.id == id)
-        .map((item) => item.foodName)
-        .firstOrNull ??
+    String nameOf(String? id) =>
+        meal.items
+            .where((item) => item.id == id)
+            .map((item) => item.foodName)
+            .firstOrNull ??
         '';
     return Column(
       children: [
@@ -735,11 +875,15 @@ class MealEditor extends StatefulWidget {
     required this.api,
     required this.date,
     required this.row,
+    this.onExtraAdded,
   });
 
   final MealsApi api;
   final DateTime date;
   final TodayMeal row;
+
+  /// Bu ekrandan plan dışı yemek eklenince çağrılır (Bugün listesi yenilensin).
+  final VoidCallback? onExtraAdded;
 
   @override
   State<MealEditor> createState() => _MealEditorState();
@@ -755,6 +899,7 @@ class _MealEditorState extends State<MealEditor> {
   bool busy = false;
   String? error;
   String? photoError;
+  int extrasAdded = 0;
 
   @override
   void initState() {
@@ -891,6 +1036,24 @@ class _MealEditorState extends State<MealEditor> {
     }
   }
 
+  /// Planlanan yerine ya da yanında yenen farklı bir yemeği ekler.
+  Future<void> addExtra() async {
+    final added = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExtraMealEditor(
+          api: widget.api,
+          date: widget.date,
+          initialNote: '${widget.row.meal.name} yerine',
+        ),
+      ),
+    );
+    if (added == true && mounted) {
+      setState(() => extrasAdded++);
+      widget.onExtraAdded?.call();
+    }
+  }
+
   Future<void> showPhoto() async {
     final id = logId;
     if (id == null) return;
@@ -966,6 +1129,36 @@ class _MealEditorState extends State<MealEditor> {
                   ),
                   const SizedBox(height: 8),
                   _Portions(meal: meal),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Farklı bir şey mi yedin?', style: heading),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Planında olmayan yemeği ekle; diyetisyenin de görür.',
+                    style: TextStyle(color: muted, fontSize: 12),
+                  ),
+                  if (extrasAdded > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        '$extrasAdded farklı yemek eklendi',
+                        style: const TextStyle(color: teal, fontSize: 12),
+                      ),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: busy ? null : addExtra,
+                      icon: const Icon(Icons.add_circle_outline),
+                      label: const Text('Farklı yemek ekle'),
+                    ),
+                  ),
                 ],
               ),
             ),

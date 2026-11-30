@@ -128,6 +128,80 @@ class MealLog {
   }
 }
 
+/// Danışanın planında olmayan, kendi eklediği yemek. Diyetisyen de görür.
+class ExtraMeal {
+  const ExtraMeal({
+    required this.id,
+    required this.logDate,
+    required this.name,
+    required this.energyKcal,
+    required this.note,
+    this.portionName,
+    this.portionCount,
+    this.grams,
+  });
+
+  final String id;
+  final DateTime logDate;
+  final String name;
+
+  /// Besin listesinden seçildiyse porsiyon adı, adedi ve toplam gram.
+  final String? portionName;
+  final double? portionCount;
+  final double? grams;
+
+  /// Danışanın tahmini enerjisi; girmediyse null.
+  final double? energyKcal;
+  final String? note;
+
+  factory ExtraMeal.fromJson(Object? json) {
+    final map = asMap(json);
+    return ExtraMeal(
+      id: readString(map, 'id'),
+      logDate: parseDate(readString(map, 'logDate')),
+      name: readString(map, 'name'),
+      energyKcal: readOptionalNumber(map, 'energyKcal'),
+      note: readOptionalString(map, 'note'),
+      portionName: readOptionalString(map, 'portionName'),
+      portionCount: readOptionalNumber(map, 'portionCount'),
+      grams: readOptionalNumber(map, 'grams'),
+    );
+  }
+}
+
+/// Besin veri tabanından seçilebilen bir besin (GET /api/me/foods). Değerler
+/// 100 g içindir; porsiyon adı ve gramı ile enerji hesaplanır.
+class FoodChoice {
+  const FoodChoice({
+    required this.id,
+    required this.name,
+    required this.portionName,
+    required this.portionGrams,
+    required this.energyKcalPer100g,
+  });
+
+  final String id;
+  final String name;
+  final String portionName;
+  final double portionGrams;
+  final double energyKcalPer100g;
+
+  /// [portions] porsiyonun tahmini enerjisi (kcal).
+  double kcalFor(double portions) =>
+      energyKcalPer100g * portionGrams * portions / 100;
+
+  factory FoodChoice.fromJson(Object? json) {
+    final map = asMap(json);
+    return FoodChoice(
+      id: readString(map, 'id'),
+      name: readString(map, 'name'),
+      portionName: readString(map, 'portionName'),
+      portionGrams: readNumber(map, 'portionGrams'),
+      energyKcalPer100g: readNumber(map, 'energyKcalPer100g'),
+    );
+  }
+}
+
 typedef TodayMeal = ({PlanMeal meal, MealLog? log});
 
 /// GET /api/me/meals/today
@@ -136,11 +210,15 @@ class TodayMeals {
     required this.date,
     required this.planTitle,
     required this.meals,
+    this.extraMeals = const [],
   });
 
   final DateTime date;
   final String? planTitle;
   final List<TodayMeal> meals;
+
+  /// Bugün plan dışı eklenen yemekler (plan olmasa da gelir).
+  final List<ExtraMeal> extraMeals;
 
   bool get hasPlan => planTitle != null;
 
@@ -158,6 +236,12 @@ class TodayMeals {
                 : MealLog.fromJson(asMap(row)['log']),
           ),
       ],
+      extraMeals: map['extraMeals'] == null
+          ? const []
+          : [
+              for (final row in asList(map['extraMeals']))
+                ExtraMeal.fromJson(row),
+            ],
     );
   }
 }
@@ -199,11 +283,10 @@ class MealsApi {
 
   final SessionApi session;
 
-  Future<TodayMeals> today() async =>
-      readResponse<TodayMeals>(
-        await session.get('/api/me/meals/today'),
-        TodayMeals.fromJson,
-      );
+  Future<TodayMeals> today() async => readResponse<TodayMeals>(
+    await session.get('/api/me/meals/today'),
+    TodayMeals.fromJson,
+  );
 
   /// Yayımlanmış plan yoksa null.
   Future<ClientPlan?> plan() async {
@@ -248,6 +331,47 @@ class MealsApi {
     'status': status.apiValue,
     'note': note,
   });
+
+  /// Besin veri tabanında arar (ortak besinler + diyetisyenin besinleri).
+  /// Arama metni boşsa ilk 100 besin gelir.
+  Future<List<FoodChoice>> foods([String query = '']) async =>
+      readResponse<List<FoodChoice>>(
+        await session.get('/api/me/foods?q=${Uri.encodeQueryComponent(query)}'),
+        (json) => [
+          for (final row in asList(asMap(json)['items']))
+            FoodChoice.fromJson(row),
+        ],
+      );
+
+  /// Son plan dışı yemekler (varsayılan son 7 gün).
+  Future<List<ExtraMeal>> extras() async => readResponse<List<ExtraMeal>>(
+    await session.get('/api/me/extra-meals'),
+    (json) => [for (final row in asList(json)) ExtraMeal.fromJson(row)],
+  );
+
+  /// Planda olmayan bir yemek ekler; diyetisyen de görür. Enerji isteğe bağlı.
+  Future<String> addExtra({
+    required DateTime date,
+    required String name,
+    required double? energyKcal,
+    required String? note,
+    String? foodId,
+    double? portions,
+  }) async => readResponse<String>(
+    await session.post('/api/me/extra-meals', {
+      'logDate': dateKey(date),
+      'name': name,
+      'energyKcal': energyKcal,
+      'note': note,
+      // Besin listesinden seçildiyse gram ve makrolar sunucuda hesaplanır.
+      'foodItemId': ?foodId,
+      'portionCount': ?(foodId == null ? null : portions),
+    }),
+    (json) => readString(asMap(json), 'id'),
+  );
+
+  Future<void> deleteExtra(String id) =>
+      session.delete('/api/me/extra-meals/$id');
 
   /// JPEG/PNG, en fazla 5 MB; kayıt başına bir fotoğraf (FR-G2).
   Future<void> uploadPhoto(String id, Uint8List bytes, String filename) =>
