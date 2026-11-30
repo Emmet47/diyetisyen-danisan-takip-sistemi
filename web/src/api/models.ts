@@ -117,9 +117,18 @@ export type TemplateInput = { name: string; description: string | null; planType
 // ---- G. Öğün günlüğü ----
 export type MealLogStatus = 'Eaten' | 'Partial' | 'Skipped'
 export type MealLog = { id: string; mealId: string; logDate: string; status: MealLogStatus; note: string | null; hasPhoto: boolean; loggedAt: string }
+/** Danışanın mobilde planında olmayan, kendi eklediği yemek (plan dışı). */
+export type ExtraMeal = {
+  id: string; logDate: string; name: string; energyKcal: number | null; note: string | null; loggedAt: string;
+  /** Besin listesinden seçildiyse porsiyon ayrıntısı (yoksa hepsi null). */
+  portionName: string | null; portionCount: number | null; grams: number | null;
+  proteinG: number | null; carbsG: number | null; fatG: number | null;
+}
+/** Planlanan öğün: items besinler ve porsiyonlar, totals planlanan öğünün tamamı. */
+export type ComparisonMeal = { mealId: string; name: string; time: string; log: MealLog | null; items: MealItem[]; totals: NutrientTotals }
 export type MealComparison = {
   from: string; to: string;
-  days: { date: string; meals: { mealId: string; name: string; time: string; log: MealLog | null }[] }[];
+  days: { date: string; meals: ComparisonMeal[]; extraMeals: ExtraMeal[] }[];
 }
 export type PhotoUrl = { url: string; expiresAt: string }
 

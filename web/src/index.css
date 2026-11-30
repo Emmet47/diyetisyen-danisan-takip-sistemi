@@ -92,6 +92,11 @@
   .gram-input { display:inline-flex; align-items:center; gap:4px; }.gram-input input { width:76px; min-height:30px; padding:3px 6px; }
   .picker-list { max-height:260px; overflow:auto; gap:4px; }
   .clickable { cursor:pointer; }.clickable:hover { border-color:#b9d3bf; }
+  .meal-detail { margin-top:2px; color:var(--muted); font-size:.8rem; }
+  tr.clickable { cursor:pointer; }
+  tr.clickable:hover td { background:#f7faf5; }
+  tr.alt-row td { font-style:italic; color:var(--muted); }
+  tr.day-total td { background:#f3f7f1; border-bottom:2px solid var(--line); font-size:.86rem; }
   .photo-view { display:block; max-width:min(78vw,720px); max-height:70vh; margin:0 auto; border-radius:8px; object-fit:contain; }
   .week-grid { display:grid; grid-template-columns:repeat(7,minmax(210px,1fr)); gap:10px; overflow-x:auto; padding-bottom:6px; align-items:start; }
   .week-day { display:flex; flex-direction:column; gap:8px; min-width:0; }.week-day>h3 { margin:0; font-size:.95rem; }
