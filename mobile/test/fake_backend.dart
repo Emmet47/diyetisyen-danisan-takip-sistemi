@@ -14,6 +14,7 @@ class FakeBackend {
   int measurementStatus = 200;
   double weight = 71.65;
   String? mealStatus;
+  final extraMeals = <Map<String, Object?>>[];
   bool slotTaken = false;
   final appointments = <Map<String, Object?>>[];
   Map<String, Object?> settings = {
@@ -22,6 +23,31 @@ class FakeBackend {
     'measurements': true,
     'plans': true,
   };
+
+  static const foodCatalog = [
+    {
+      'id': 'food-1',
+      'name': 'Yoğurt',
+      'portionName': '1 kase',
+      'portionGrams': 200,
+      'energyKcalPer100g': 60,
+      'proteinPer100g': 3.5,
+      'carbsPer100g': 4.7,
+      'fatPer100g': 3.3,
+      'sourceName': 'Yerel',
+    },
+    {
+      'id': 'food-2',
+      'name': 'Simit',
+      'portionName': '1 adet',
+      'portionGrams': 100,
+      'energyKcalPer100g': 290,
+      'proteinPer100g': 9,
+      'carbsPer100g': 55,
+      'fatPer100g': 3,
+      'sourceName': 'Yerel',
+    },
+  ];
 
   static const today = '2026-11-17';
   static const slotStart = '2026-11-18T07:00:00Z';
@@ -107,7 +133,37 @@ class FakeBackend {
                     },
             },
           ],
+          'extraMeals': extraMeals,
         });
+      case 'GET /api/me/foods':
+        final query = request.url.queryParameters['q'] ?? '';
+        return _json({
+          'items': [
+            for (final food in foodCatalog)
+              if ((food['name'] as String).toLowerCase().contains(
+                query.toLowerCase(),
+              ))
+                food,
+          ],
+          'externalUnavailable': false,
+          'message': null,
+        });
+      case 'GET /api/me/extra-meals':
+        return _json(extraMeals);
+      case 'POST /api/me/extra-meals':
+        final body = bodies[key] as Map;
+        extraMeals.add({
+          'id': 'extra-${extraMeals.length + 1}',
+          'logDate': body['logDate'],
+          'name': body['name'],
+          'energyKcal': body['energyKcal'],
+          'note': body['note'],
+          'loggedAt': '2026-11-17T09:00:00Z',
+        });
+        return _json({'id': 'extra-${extraMeals.length}'}, 201);
+      case 'DELETE /api/me/extra-meals/extra-1':
+        extraMeals.removeWhere((row) => row['id'] == 'extra-1');
+        return http.Response('', 204);
       case 'GET /api/me/plan':
         return _json({
           'id': 'plan-1',
@@ -126,8 +182,7 @@ class FakeBackend {
             {'dayNo': 1, 'totals': totals},
           ],
           'totals': totals,
-          'disclaimer':
-              'Hesaplamalar tahminidir, profesyonel değerlendirme yerine geçmez.',
+          'disclaimer': 'Hesaplamalar tahminidir, profesyonel değerlendirme yerine geçmez.',
         });
       case 'GET /api/me/meal-logs':
         return _json([]);
@@ -136,7 +191,10 @@ class FakeBackend {
         return _json({'id': 'log-1'}, 201);
       case 'GET /api/me/measurements':
         if (measurementStatus != 200) {
-          return _json({'title': 'Hata', 'status': measurementStatus}, measurementStatus);
+          return _json({
+            'title': 'Hata',
+            'status': measurementStatus,
+          }, measurementStatus);
         }
         return _json({
           'targetWeightKg': 68,

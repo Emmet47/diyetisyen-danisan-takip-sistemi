@@ -150,6 +150,7 @@ builder.Services.AddScoped<IMeasurementRepository, EfMeasurementRepository>();
 builder.Services.AddScoped<INutritionPlanRepository, EfNutritionPlanRepository>();
 builder.Services.AddScoped<IPlanTemplateRepository, EfPlanTemplateRepository>();
 builder.Services.AddScoped<IMealLogRepository, EfMealLogRepository>();
+builder.Services.AddScoped<IExtraMealRepository, EfExtraMealRepository>();
 builder.Services.AddScoped<IAppointmentRepository, EfAppointmentRepository>();
 builder.Services.AddScoped<INotificationRepository, EfNotificationRepository>();
 

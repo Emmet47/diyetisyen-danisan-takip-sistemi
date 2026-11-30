@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui.dart';
 
-/// KVKK aydınlatma metni (gereksinimler 2.5-1). Danışan giriş yaptıktan sonra
-/// uygulamaya geçmeden önce gösterilir.
+/// KVKK aydınlatma metni (gereksinimler 2.5-1). Danışan bu cihazda ilk kez giriş
+/// yaptığında, uygulamaya geçmeden önce bir kez gösterilir; onayı hesap başına
+/// cihazda saklanır (bkz. NoticeStore).
 class KvkkNoticeScreen extends StatelessWidget {
   const KvkkNoticeScreen({
     super.key,

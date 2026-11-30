@@ -449,6 +449,87 @@ namespace Ddts.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Ddts.Domain.MealLogs.ExtraMeal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_id");
+
+                    b.Property<decimal?>("CarbsG")
+                        .HasPrecision(6, 1)
+                        .HasColumnType("numeric(6,1)")
+                        .HasColumnName("carbs_g");
+
+                    b.Property<decimal?>("EnergyKcal")
+                        .HasPrecision(6, 1)
+                        .HasColumnType("numeric(6,1)")
+                        .HasColumnName("energy_kcal");
+
+                    b.Property<decimal?>("FatG")
+                        .HasPrecision(6, 1)
+                        .HasColumnType("numeric(6,1)")
+                        .HasColumnName("fat_g");
+
+                    b.Property<decimal?>("Grams")
+                        .HasPrecision(7, 1)
+                        .HasColumnType("numeric(7,1)")
+                        .HasColumnName("grams");
+
+                    b.Property<DateOnly>("LogDate")
+                        .HasColumnType("date")
+                        .HasColumnName("log_date");
+
+                    b.Property<DateTime>("LoggedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("logged_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("note");
+
+                    b.Property<decimal?>("PortionCount")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)")
+                        .HasColumnName("portion_count");
+
+                    b.Property<string>("PortionName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("portion_name");
+
+                    b.Property<decimal?>("ProteinG")
+                        .HasPrecision(6, 1)
+                        .HasColumnType("numeric(6,1)")
+                        .HasColumnName("protein_g");
+
+                    b.HasKey("Id")
+                        .HasName("pk_extra_meals");
+
+                    b.HasIndex("ClientId", "LogDate")
+                        .HasDatabaseName("ix_extra_meals_client_date");
+
+                    b.ToTable("extra_meals", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_extra_meals_energy", "energy_kcal BETWEEN 0 AND 5000");
+
+                            t.HasCheckConstraint("ck_extra_meals_portion_complete", "num_nonnulls(portion_name, portion_count, grams, protein_g, carbs_g, fat_g) IN (0, 6)");
+                        });
+                });
+
             modelBuilder.Entity("Ddts.Domain.MealLogs.MealLog", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1157,6 +1238,16 @@ namespace Ddts.Infrastructure.Persistence.Migrations
                         .HasForeignKey("DietitianId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_food_items_dietitians_dietitian_id");
+                });
+
+            modelBuilder.Entity("Ddts.Domain.MealLogs.ExtraMeal", b =>
+                {
+                    b.HasOne("Ddts.Domain.Clients.Client", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_extra_meals_clients_client_id");
                 });
 
             modelBuilder.Entity("Ddts.Domain.MealLogs.MealLog", b =>

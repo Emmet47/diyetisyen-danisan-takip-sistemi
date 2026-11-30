@@ -65,7 +65,8 @@ Gereksinimleri hocamızın A–L modüllerine göre gruplandırdık. Her satırd
 | --- | --- | --- |
 | FR-G1 | Danışan bugünkü planlı öğününü “Yedim / Kısmen yedim / Yemedim” olarak işaretler ve isteğe bağlı not yazar. Bir öğün aynı gün için bir kez kaydedilir, sonra güncellenebilir. | DB-22 |
 | FR-G2 | Danışan öğün kaydına bir fotoğraf ekler: yalnızca JPEG/PNG, en fazla 5 MB. Fotoğraf herkese kapalı depoda saklanır; görüntülemek için 10 dakika geçerli özel bağlantı üretilir. | UT-10, IT-09, IT-10 |
-| FR-G3 | Diyetisyen danışanın planlanan ve gerçekleşen öğünlerini gün gün yan yana görür. | KT-07 |
+| FR-G3 | Diyetisyen danışanın planlanan ve gerçekleşen öğünlerini gün gün yan yana görür. Bir öğüne tıklayınca planlanan besinleri, porsiyonları ve makroları açılır. | KT-07 |
+| FR-G4 | Danışan planında olmayan bir yemeği mobilden ekler (bugün ya da geçmiş gün): besin veri tabanından seçer (porsiyon adedine göre gram, kcal ve makrolar sunucuda hesaplanır) ya da adını ve isteğe bağlı kcal'ini elle yazar. Diyetisyen bunu öğün günlüğünde “plan dışı” olarak, porsiyon ve makro ayrıntısıyla görür. | UT-14, IT-15 |
 
 **H. Enerji ve Besin Hesaplama**
 

@@ -9,7 +9,8 @@ namespace Ddts.IntegrationTests.Ogun;
 /// <summary>
 /// Öğün günlüğü, fotoğraf ve ilerleme raporu (G, K modülleri, Şekil 5.5 ve 5.6): bugünkü öğünler (FR-E5),
 /// öğün kaydı (FR-G1, BR-11), fotoğraf türü/boyutu (IT-09, BR-10), fotoğraf bağlantısında sahiplik (IT-10),
-/// planlanan–gerçekleşen (FR-G3), panel ve PDF (KT-03, FR-K3). Fotoğraflar testte bellekte tutulur.
+/// planlanan–gerçekleşen (FR-G3), plan dışı yemek: ekleme, besin listesinden seçim, silme ve diyetisyenin ayrıntıyı
+/// görmesi (FR-G4, IT-15), panel ve PDF (KT-03, FR-K3). Fotoğraflar testte bellekte tutulur.
 /// Bu sınıf toplam 1 giriş yapar.
 /// </summary>
 public sealed class OgunTests(ApiFactory factory) : IClassFixture<ApiFactory>
@@ -86,6 +87,59 @@ public sealed class OgunTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal("Eaten", planlanan.Log!.Status);
         Assert.True(planlanan.Log.HasPhoto);
 
+        // Danışan besin veri tabanından seçebilir: diyetisyeninin besinini görür; diyetisyen bu uca giremez (403)
+        var besinListesi = (await danisan.Http.GetFromJsonAsync<BesinAramaYaniti>("/api/me/foods?q=Kahvalt%C4%B1", Iptal))!;
+        var secilen = Assert.Single(besinListesi.Items, b => b.Name == "Kahvaltı tabağı");
+        Assert.Equal(200m, secilen.EnergyKcalPer100g);
+        Assert.Equal(HttpStatusCode.Forbidden, (await diyetisyen.Http.GetAsync("/api/me/foods", Iptal)).StatusCode);
+
+        // Plan dışı yemek: geçersiz girdi 400 (boş ad, ileri tarih, 5000 kcal üstü); diyetisyen ekleyemez (403)
+        Assert.Equal(HttpStatusCode.BadRequest, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", EkYemekFormu(bugun, "   ", 100m), Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", EkYemekFormu(bugun.AddDays(1), "Simit", 270m), Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", EkYemekFormu(bugun, "Simit", 6000m), Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await diyetisyen.Http.PostAsJsonAsync("/api/me/extra-meals", EkYemekFormu(bugun, "Simit", 270m), Iptal)).StatusCode);
+
+        // Danışan planında olmayan iki yemek ekler (biri enerjisiz); bugün ekranında ve listesinde görür
+        var simit = await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", EkYemekFormu(bugun, "Simit", 270m, "İş yerinde"), Iptal);
+        Assert.Equal(HttpStatusCode.Created, simit.StatusCode);
+        var simitId = (await simit.Content.ReadFromJsonAsync<KimlikYaniti>(Iptal))!.Id;
+
+        // Besin listesinden seçilen yemek: gram, enerji ve makrolar sunucuda hesaplanır (2 × 100 g, 200 kcal/100 g)
+        Assert.Equal(HttpStatusCode.NotFound, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", BesinliEkYemekFormu(bugun, "Çay", Guid.NewGuid(), 2m), Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", BesinliEkYemekFormu(bugun, "Çay", besin, null), Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await danisan.Http.PostAsJsonAsync("/api/me/extra-meals", BesinliEkYemekFormu(bugun, "Çay", besin, 2m), Iptal)).StatusCode);
+
+        var bugunEk = (await danisan.Http.GetFromJsonAsync<BugunYaniti>("/api/me/meals/today", Iptal))!;
+        Assert.Equal(new[] { "Simit", "Çay" }, bugunEk.ExtraMeals.Select(e => e.Name));
+        Assert.Equal(2, (await danisan.Http.GetFromJsonAsync<List<EkYemekBilgisi>>("/api/me/extra-meals", Iptal))!.Count);
+
+        // Diyetisyen aynı yemekleri planlanan–gerçekleşen karşılaştırmasında görür
+        var ekKarsilastirma = (await diyetisyen.Http.GetFromJsonAsync<Karsilastirma>(
+            $"/api/clients/{danisan.Id}/meal-logs?from={bugun:yyyy-MM-dd}&to={bugun:yyyy-MM-dd}", Iptal))!;
+        var ekGun = Assert.Single(ekKarsilastirma.Days);
+        var simitSatiri = Assert.Single(ekGun.ExtraMeals, e => e.Name == "Simit");
+        Assert.Equal(270m, simitSatiri.EnergyKcal);
+        Assert.Equal(2, ekGun.ExtraMeals.Count);
+        Assert.Null(simitSatiri.PortionName);
+
+        // Diyetisyen ayrıntıyı görür: besinli yemekte porsiyon, gram ve makrolar; planlı öğünde planlanan besinler
+        var cay = Assert.Single(ekGun.ExtraMeals, e => e.Name == "Çay");
+        Assert.Equal("1 porsiyon", cay.PortionName);
+        Assert.Equal(2m, cay.PortionCount);
+        Assert.Equal(200m, cay.Grams);
+        Assert.Equal(400m, cay.EnergyKcal);
+        Assert.Equal(20m, cay.ProteinG);
+        Assert.Equal(40m, cay.CarbsG);
+        Assert.Equal(16m, cay.FatG);
+        var planliOgun = Assert.Single(ekGun.Meals);
+        Assert.Equal("Kahvaltı tabağı", Assert.Single(planliOgun.Items).FoodName);
+        Assert.True(planliOgun.Totals.EnergyKcal > 0m);
+
+        // Silme: yalnızca danışan kendi kaydını siler; ikinci kez 404
+        Assert.Equal(HttpStatusCode.NoContent, (await danisan.Http.DeleteAsync($"/api/me/extra-meals/{simitId}", Iptal)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await danisan.Http.DeleteAsync($"/api/me/extra-meals/{simitId}", Iptal)).StatusCode);
+        Assert.Equal("Çay", Assert.Single((await danisan.Http.GetFromJsonAsync<List<EkYemekBilgisi>>("/api/me/extra-meals", Iptal))!).Name);
+
         // Panel (KT-03, FR-K3): bugün tek planlı öğün, "Yedim" → uyum %100, sıklık 1/1 gün
         var olcum = await diyetisyen.Http.PostAsJsonAsync($"/api/clients/{danisan.Id}/measurements",
             new { measuredOn = bugun.ToString("yyyy-MM-dd"), weightKg = 70.0m, heightCm = 165.0m, waistCm = 80.0m }, Iptal);
@@ -114,6 +168,12 @@ public sealed class OgunTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.DoesNotContain(factory.Photos.Keys, k => k == anahtar);
     }
 
+    private static object BesinliEkYemekFormu(DateOnly gun, string ad, Guid besinId, decimal? porsiyon) =>
+        new { logDate = gun.ToString("yyyy-MM-dd"), name = ad, foodItemId = besinId, portionCount = porsiyon };
+
+    private static object EkYemekFormu(DateOnly gun, string ad, decimal? kcal, string? not = null) =>
+        new { logDate = gun.ToString("yyyy-MM-dd"), name = ad, energyKcal = kcal, note = not };
+
     private static object KayitFormu(Guid ogunId, DateOnly gun, string durum, string? not = null) =>
         new { mealId = ogunId, logDate = gun.ToString("yyyy-MM-dd"), status = durum, note = not };
 
@@ -132,13 +192,25 @@ public sealed class OgunTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
     private sealed record BugunkuOgun(OgunBilgisi Meal, KayitBilgisi? Log);
 
-    private sealed record BugunYaniti(DateOnly Date, Guid? PlanId, List<BugunkuOgun> Meals);
+    private sealed record BesinBilgisi(string Name, decimal PortionGrams, decimal EnergyKcalPer100g);
+
+    private sealed record BesinAramaYaniti(List<BesinBilgisi> Items);
+
+    private sealed record EkYemekBilgisi(
+        Guid Id, string Name, decimal? EnergyKcal, string? PortionName, decimal? PortionCount, decimal? Grams,
+        decimal? ProteinG, decimal? CarbsG, decimal? FatG);
+
+    private sealed record PlanKalemi(string FoodName);
+
+    private sealed record OgunToplami(decimal EnergyKcal);
+
+    private sealed record BugunYaniti(DateOnly Date, Guid? PlanId, List<BugunkuOgun> Meals, List<EkYemekBilgisi> ExtraMeals);
 
     private sealed record FotografBaglantisi(string Url, DateTime ExpiresAt);
 
-    private sealed record KarsilastirmaOgunu(Guid MealId, string Name, KayitBilgisi? Log);
+    private sealed record KarsilastirmaOgunu(Guid MealId, string Name, KayitBilgisi? Log, List<PlanKalemi> Items, OgunToplami Totals);
 
-    private sealed record KarsilastirmaGunu(DateOnly Date, List<KarsilastirmaOgunu> Meals);
+    private sealed record KarsilastirmaGunu(DateOnly Date, List<KarsilastirmaOgunu> Meals, List<EkYemekBilgisi> ExtraMeals);
 
     private sealed record Karsilastirma(DateOnly From, DateOnly To, List<KarsilastirmaGunu> Days);
 

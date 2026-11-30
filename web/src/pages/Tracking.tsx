@@ -4,7 +4,7 @@ import { energyApi } from '../api/energy'
 import { mealLogsApi } from '../api/mealLogs'
 import { measurementsApi } from '../api/measurements'
 import { formulaNames, mealLogNames } from '../api/models'
-import type { ClientSummary, EnergyFormula, EnergyResult, Measurement, MeasurementInput } from '../api/models'
+import type { ClientSummary, ComparisonMeal, EnergyFormula, EnergyResult, ExtraMeal, MealLogStatus, Measurement, MeasurementInput } from '../api/models'
 import { reportsApi } from '../api/reports'
 import { dateKey, dateLabel, decimal, moveDate, shortTime } from '../format'
 import { Trend } from './Overview'
@@ -132,11 +132,91 @@ function MeasurementForm({ measurement, lastHeight, close, save }: { measurement
 }
 
 // ---- G. Planlanan–gerçekleşen öğünler (FR-G3) ve fotoğraf (sd-5) ----
+/** Kaydedilen öğünün tahmini payı: Yedim = tamamı, Kısmen = yarısı, Yemedim = hiç (FR-K3'teki plan uyumuyla aynı ağırlık). */
+const mealShare = (status: MealLogStatus) => status === 'Eaten' ? 1 : status === 'Partial' ? 0.5 : 0
+
+/** Bir satıra tıklayınca açılan ayrıntı: planlı öğün ya da plan dışı yemek. */
+type Detail = { kind: 'planned'; date: string; meal: ComparisonMeal } | { kind: 'extra'; date: string; extra: ExtraMeal }
+
+/** Planlanan öğünün besinleri, porsiyonları ve değerleri; üstte danışanın kaydı. */
+function PlannedDetail({ meal, busy, openPhoto }: { meal: ComparisonMeal; busy: boolean; openPhoto: (logId: string) => void }) {
+  const log = meal.log
+  const nameOf = (id: string | null) => meal.items.find(item => item.id === id)?.foodName ?? ''
+  return <>
+    <div className="summary-grid">
+      <div><span>Saat</span><strong>{shortTime(meal.time)}</strong></div>
+      <div><span>Danışanın kaydı</span><strong>{log ? mealLogNames[log.status] : 'Kayıt yok'}</strong></div>
+      <div><span>Tahmini alınan</span><strong>{log ? '≈ ' + decimal(meal.totals.energyKcal * mealShare(log.status), 0) + ' kcal' : '—'}</strong></div>
+      <div><span>Planlanan</span><strong>{decimal(meal.totals.energyKcal, 0)} kcal</strong></div>
+    </div>
+    {log?.note && <p className="space-top"><strong>Danışanın notu:</strong> {log.note}</p>}
+    {log?.hasPhoto && <p className="space-top"><button className="button secondary" disabled={busy} onClick={() => openPhoto(log.id)}>Öğün fotoğrafını aç</button></p>}
+    <h3 className="space-top">Planlanan besinler</h3>
+    <Table heads={['Besin', 'Porsiyon', 'Gram', 'Enerji', 'Karbonhidrat', 'Protein', 'Yağ']}>
+      {meal.items.map(item => <tr key={item.id} className={item.isAlternative ? 'alt-row' : undefined}>
+        <td>{item.foodName}{item.isAlternative && ' (' + nameOf(item.alternativeToItemId) + ' yerine)'}</td>
+        <td>{decimal(item.portionCount, 2)} × {item.portionName}</td><td>{decimal(item.grams)} g</td>
+        <td>{decimal(item.totals.energyKcal, 0)} kcal</td><td>{decimal(item.totals.carbsG)} g</td><td>{decimal(item.totals.proteinG)} g</td><td>{decimal(item.totals.fatG)} g</td>
+      </tr>)}
+      <tr className="day-total"><td colSpan={3}><strong>Öğün toplamı</strong></td><td><strong>{decimal(meal.totals.energyKcal, 0)} kcal</strong></td><td>{decimal(meal.totals.carbsG)} g</td><td>{decimal(meal.totals.proteinG)} g</td><td>{decimal(meal.totals.fatG)} g</td></tr>
+    </Table>
+    <p className="muted padded">Alternatif satırlar ana besin yerine seçilebilir; toplama ana satırlarla birlikte sayılır. "Tahmini alınan": Yedim = tamamı, Kısmen yedim = yarısı, Yemedim = hiç.</p>
+  </>
+}
+
+/** Plan dışı yemeğin ayrıntısı: besin listesinden seçildiyse porsiyon, gram ve makrolar. */
+function ExtraDetail({ extra }: { extra: ExtraMeal }) {
+  const picked = extra.portionName !== null && extra.portionCount !== null && extra.grams !== null
+  const grams = (value: number | null) => value === null ? '—' : decimal(value) + ' g'
+  return <>
+    <div className="summary-grid">
+      <div><span>Porsiyon</span><strong>{picked ? decimal(extra.portionCount!, 2) + ' × ' + extra.portionName : '—'}</strong></div>
+      <div><span>Toplam gram</span><strong>{grams(extra.grams)}</strong></div>
+      <div><span>Enerji</span><strong>{extra.energyKcal === null ? '—' : decimal(extra.energyKcal, 0) + ' kcal'}</strong></div>
+      <div><span>Karbonhidrat</span><strong>{grams(extra.carbsG)}</strong></div>
+      <div><span>Protein</span><strong>{grams(extra.proteinG)}</strong></div>
+      <div><span>Yağ</span><strong>{grams(extra.fatG)}</strong></div>
+    </div>
+    {extra.note && <p className="space-top"><strong>Danışanın notu:</strong> {extra.note}</p>}
+    <p className="muted space-top">Eklenme: {new Date(extra.loggedAt).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}. {picked ? 'Değerler danışanın seçtiği besinden ve porsiyon adedinden hesaplandı.' : 'Danışan besin listesinden seçmeden elle yazdı; porsiyon ve makrolar bilinmiyor, kcal danışanın tahminidir.'}</p>
+  </>
+}
+
+/** Günün tahmini toplamı: planlı öğünlerin payı + plan dışı yemekler (makro yalnızca besin listesinden seçilenlerde bilinir). */
+function dayIntake(meals: ComparisonMeal[], extras: ExtraMeal[]) {
+  const total = { plannedKcal: 0, kcal: 0, extraKcal: 0, carbsG: 0, proteinG: 0, fatG: 0 }
+  for (const meal of meals) {
+    const share = meal.log ? mealShare(meal.log.status) : 0
+    total.plannedKcal += meal.totals.energyKcal
+    total.kcal += meal.totals.energyKcal * share
+    total.carbsG += meal.totals.carbsG * share
+    total.proteinG += meal.totals.proteinG * share
+    total.fatG += meal.totals.fatG * share
+  }
+  for (const extra of extras) {
+    total.extraKcal += extra.energyKcal ?? 0
+    total.kcal += extra.energyKcal ?? 0
+    total.carbsG += extra.carbsG ?? 0
+    total.proteinG += extra.proteinG ?? 0
+    total.fatG += extra.fatG ?? 0
+  }
+  return total
+}
 function JournalView({ client, from, to }: { client: ClientSummary; from: string; to: string }) {
   const comparison = useLoad(() => mealLogsApi.comparison(client.id, { from, to }), 'journal:' + client.id + from + to)
   const action = useAction()
-  const rows = comparison.data?.days.flatMap(day => day.meals.map(meal => ({ date: day.date, ...meal }))) ?? []
+  /** Her gün: önce planlanan öğünler, sonra danışanın plan dışı eklediği yemekler, en sonda gün toplamı. */
+  const rows = comparison.data?.days.flatMap(day => {
+    const extras = day.extraMeals ?? []
+    const total = dayIntake(day.meals, extras)
+    return [
+      ...day.meals.map(meal => ({ kind: 'planned' as const, date: day.date, ...meal })),
+      ...extras.map(extra => ({ kind: 'extra' as const, date: day.date, extra })),
+      ...(day.meals.some(meal => meal.log) || extras.length ? [{ kind: 'total' as const, date: day.date, total }] : []),
+    ]
+  }) ?? []
   const [photo, setPhoto] = useState<{ url: string; title: string; broken?: boolean } | null>(null)
+  const [detail, setDetail] = useState<Detail | null>(null)
   /** Fotoğraf 10 dakikalık imzalı bağlantıyla açılır; yeni sekme yerine panelde pencere olarak gösterilir. */
   function openPhoto(logId: string, title: string) {
     void action.run(async () => {
@@ -147,13 +227,27 @@ function JournalView({ client, from, to }: { client: ClientSummary; from: string
   if (!comparison.data) return <Wait error={comparison.error} reload={comparison.reload} />
   return <section className="panel"><header className="section-header"><div><h2>{client.fullName}</h2><p className="muted">{dateLabel(comparison.data.from)} – {dateLabel(comparison.data.to)} · en fazla 31 gün</p></div></header>
     <Message>{action.error}</Message>
-    <Table heads={['Tarih', 'Planlanan öğün', 'Gerçekleşen', 'Not', 'Fotoğraf']}>{rows.map(row => <tr key={row.date + row.mealId}>
-      <td>{dateLabel(row.date)}</td><td>{row.name} · {shortTime(row.time)}</td>
-      <td><Badge tone={row.log?.status === 'Eaten' ? 'green' : row.log?.status === 'Partial' ? 'amber' : 'gray'}>{row.log ? mealLogNames[row.log.status] : 'Kayıt yok'}</Badge></td>
+    <Table heads={['Tarih', 'Planlanan öğün', 'Gerçekleşen', 'Not', 'Fotoğraf']}>{rows.map(row => row.kind === 'total'
+      ? <tr key={'total:' + row.date} className="day-total"><td>{dateLabel(row.date)}</td><td colSpan={4}><strong>Gün toplamı</strong> · Planlanan {decimal(row.total.plannedKcal, 0)} kcal · Tahmini alınan <strong>{decimal(row.total.kcal, 0)} kcal</strong>{row.total.extraKcal > 0 && ' (plan dışı ' + decimal(row.total.extraKcal, 0) + ' kcal dahil)'} · K {decimal(row.total.carbsG)} g · P {decimal(row.total.proteinG)} g · Y {decimal(row.total.fatG)} g</td></tr>
+      : row.kind === 'extra'
+      ? <tr key={'extra:' + row.extra.id} className="clickable" onClick={() => setDetail({ kind: 'extra', date: row.date, extra: row.extra })}>
+        <td>{dateLabel(row.date)}</td>
+        <td><button type="button" className="text-button">{row.extra.name}</button><div className="meal-detail">Plan dışı · ayrıntı için tıkla</div></td>
+        <td><Badge tone="amber">Plan dışı</Badge>{row.extra.energyKcal !== null && <div className="meal-detail">{decimal(row.extra.energyKcal, 0)} kcal</div>}</td><td>{row.extra.note || '—'}</td><td>—</td>
+      </tr>
+      : <tr key={row.date + row.mealId} className="clickable" onClick={() => setDetail({ kind: 'planned', date: row.date, meal: row })}>
+      <td>{dateLabel(row.date)}</td>
+      <td><button type="button" className="text-button">{row.name} · {shortTime(row.time)}</button><div className="meal-detail">{row.items.filter(item => !item.isAlternative).length} besin · {decimal(row.totals.energyKcal, 0)} kcal planlandı · ayrıntı için tıkla</div></td>
+      <td><Badge tone={row.log?.status === 'Eaten' ? 'green' : row.log?.status === 'Partial' ? 'amber' : 'gray'}>{row.log ? mealLogNames[row.log.status] : 'Kayıt yok'}</Badge>{row.log && <div className="meal-detail">≈ {decimal(row.totals.energyKcal * mealShare(row.log.status), 0)} kcal alındı</div>}</td>
       <td>{row.log?.note || '—'}</td>
-      <td>{row.log?.hasPhoto ? <button className="text-button" disabled={action.busy} onClick={() => openPhoto(row.log!.id, dateLabel(row.date) + ' · ' + row.name)}>Fotoğrafı aç</button> : '—'}</td>
-    </tr>)}</Table>{!rows.length && <Empty>Seçili dönemde yayımlanmış plandan planlanmış öğün bulunamadı.</Empty>}
-    <p className="muted padded">Fotoğraf bağlantısı 10 dakika geçerlidir; süresi dolunca yeniden aç.</p>
+      <td>{row.log?.hasPhoto ? <button className="text-button" disabled={action.busy} onClick={event => { event.stopPropagation(); openPhoto(row.log!.id, dateLabel(row.date) + ' · ' + row.name) }}>Fotoğrafı aç</button> : '—'}</td>
+    </tr>)}</Table>{!rows.length && <Empty>Seçili dönemde yayımlanmış plandan planlanmış öğün ya da plan dışı yemek bulunamadı.</Empty>}
+    <p className="muted padded">Bir öğüne ya da yemeğe tıklayınca ayrıntısı (besinler, porsiyon, gram, makrolar) açılır. "Plan dışı": danışanın mobilde planında olmayan, kendi eklediği yemek. "Alınan" değerler tahminidir (Kısmen yedim = yarısı). Fotoğraf bağlantısı 10 dakika geçerlidir; süresi dolunca yeniden aç.</p>
+    {detail && <Modal wide title={dateLabel(detail.date) + ' · ' + (detail.kind === 'planned' ? detail.meal.name : detail.extra.name + ' (plan dışı)')} close={() => setDetail(null)}>
+      {detail.kind === 'planned'
+        ? <PlannedDetail meal={detail.meal} busy={action.busy} openPhoto={logId => openPhoto(logId, dateLabel(detail.date) + ' · ' + detail.meal.name)} />
+        : <ExtraDetail extra={detail.extra} />}
+    </Modal>}
     {photo && <Modal title={photo.title} close={() => setPhoto(null)}>{photo.broken ? <Message>Fotoğraf yüklenemedi. Bağlantının süresi dolmuş olabilir ya da fotoğraf deposuna (STORAGE_PUBLIC_URL) bu bilgisayardan ulaşılamıyor.</Message> : <img className="photo-view" src={photo.url} alt={photo.title + ' öğün fotoğrafı'} onError={() => setPhoto({ ...photo, broken: true })} />}</Modal>}
   </section>
 }

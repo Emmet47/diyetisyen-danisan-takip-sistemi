@@ -5,11 +5,15 @@ class ClientSession {
     required this.accessToken,
     required this.expiresAt,
     required this.fullName,
+    required this.email,
   });
 
   final String accessToken;
   final DateTime expiresAt;
   final String fullName;
+
+  /// Giriş e-postası (küçük harf); KVKK onayı hesap başına bununla saklanır.
+  final String email;
 }
 
 Future<ClientSession> signInClient(
@@ -43,6 +47,7 @@ Future<ClientSession> signInClient(
     accessToken: token,
     expiresAt: expiresAt,
     fullName: name.trim(),
+    email: email.trim().toLowerCase(),
   );
 }
 

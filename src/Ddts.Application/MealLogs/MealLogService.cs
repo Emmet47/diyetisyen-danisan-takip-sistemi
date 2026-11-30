@@ -5,6 +5,7 @@ using Ddts.Application.Common;
 using Ddts.Application.Plans;
 using Ddts.Domain.Common;
 using Ddts.Domain.MealLogs;
+using Ddts.Domain.Plans;
 using Ddts.Domain.Users;
 
 namespace Ddts.Application.MealLogs;
@@ -16,6 +17,8 @@ namespace Ddts.Application.MealLogs;
 /// </summary>
 public sealed class MealLogService(
     IMealLogRepository mealLogs,
+    IExtraMealRepository extraMeals,
+    IFoodItemRepository foods,
     INutritionPlanRepository plans,
     IClientRepository clients,
     IPhotoStorage photoStorage,
@@ -32,10 +35,12 @@ public sealed class MealLogService(
         var clientId = ClientId();
         var today = LocalTime.Today(timeProvider);
 
+        var extras = (await extraMeals.ListAsync(clientId, today, today, cancellationToken)).Select(ToExtraDto).ToList();
+
         var plan = await plans.GetPublishedForClientAsync(clientId, cancellationToken);
         if (plan is null)
         {
-            return new TodayDto(today, null, null, []);
+            return new TodayDto(today, null, null, [], extras);
         }
 
         var logs = await mealLogs.ListAsync(clientId, today, today, cancellationToken);
@@ -45,7 +50,7 @@ public sealed class MealLogService(
                 logs.Where(l => l.MealId == meal.Id).Select(ToDto).FirstOrDefault()))
             .ToList();
 
-        return new TodayDto(today, plan.Id, plan.Title, meals);
+        return new TodayDto(today, plan.Id, plan.Title, meals, extras);
     }
 
     public async Task<Guid> LogMealAsync(LogMealCommand command, CancellationToken cancellationToken = default)
@@ -77,6 +82,65 @@ public sealed class MealLogService(
         mealLogs.Add(log);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return log.Id;
+    }
+
+    public async Task<Guid> AddExtraMealAsync(AddExtraMealCommand command, CancellationToken cancellationToken = default)
+    {
+        var clientId = ClientId();
+
+        if (command.LogDate > LocalTime.Today(timeProvider))
+        {
+            throw new DomainException("İleri bir tarih için yemek eklenemez.");
+        }
+
+        var energyKcal = command.EnergyKcal;
+        ExtraMealPortion? portion = null;
+
+        if (command.FoodItemId is { } foodId)
+        {
+            // Besin listesinden seçildi: yalnızca danışanın görebildiği (ortak + diyetisyeninin) besin geçerli.
+            var dietitianId = currentUser.DietitianId
+                ?? throw new InvalidOperationException("Danışanın bağlı olduğu diyetisyen token'da yok.");
+            var food = await foods.GetAsync(dietitianId, foodId, cancellationToken)
+                ?? throw new NotFoundException("Besin bulunamadı.");
+            var count = command.PortionCount
+                ?? throw new DomainException("Besin seçildiyse porsiyon adedi de gerekli.");
+
+            // Değerler 100 g içindir; seçilen porsiyon adedine göre toplanır (kayıt anının değerleri saklanır).
+            var grams = Math.Round(food.PortionGrams * count, 1);
+            portion = new ExtraMealPortion(
+                food.PortionName,
+                count,
+                grams,
+                Per(food.ProteinPer100g, grams),
+                Per(food.CarbsPer100g, grams),
+                Per(food.FatPer100g, grams));
+            energyKcal ??= Per(food.EnergyKcalPer100g, grams);
+        }
+
+        var extra = new ExtraMeal(clientId, command.LogDate, command.Name, energyKcal, command.Note, portion);
+        extraMeals.Add(extra);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return extra.Id;
+    }
+
+    public async Task DeleteExtraMealAsync(Guid extraMealId, CancellationToken cancellationToken = default)
+    {
+        var extra = await extraMeals.GetAsync(extraMealId, cancellationToken);
+        if (extra is null || extra.ClientId != ClientId())
+        {
+            throw new NotFoundException("Yemek kaydı bulunamadı.");
+        }
+
+        extraMeals.Remove(extra);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ExtraMealDto>> ListMyExtraMealsAsync(DateOnly? from, DateOnly? to, CancellationToken cancellationToken = default)
+    {
+        var (start, end) = Range(from, to);
+        var list = await extraMeals.ListAsync(ClientId(), start, end, cancellationToken);
+        return list.Select(ToExtraDto).ToList();
     }
 
     public async Task UpdateLogAsync(Guid mealLogId, UpdateMealLogCommand command, CancellationToken cancellationToken = default)
@@ -166,17 +230,17 @@ public sealed class MealLogService(
         var (start, end) = Range(from, to);
         var clientPlans = await plans.ListForClientAsync(client.Id, cancellationToken);
         var logs = await mealLogs.ListAsync(client.Id, start, end, cancellationToken);
+        var extras = await extraMeals.ListAsync(client.Id, start, end, cancellationToken);
 
         var days = PlannedMeals.Between(clientPlans, start, end)
             .Select(day => new ComparisonDayDto(
                 day.Date,
                 day.Meals
-                    .Select(meal => new ComparisonMealDto(
-                        meal.Id,
-                        meal.Name,
-                        meal.Time,
+                    .Select(meal => ToComparisonMeal(
+                        meal,
                         logs.Where(l => l.MealId == meal.Id && l.LogDate == day.Date).Select(ToDto).FirstOrDefault()))
-                    .ToList()))
+                    .ToList(),
+                extras.Where(e => e.LogDate == day.Date).Select(ToExtraDto).ToList()))
             .ToList();
 
         return new MealComparisonDto(start, end, days);
@@ -240,6 +304,29 @@ public sealed class MealLogService(
 
     private static MealLogDto ToDto(MealLog log) =>
         new(log.Id, log.MealId, log.LogDate, log.Status, log.Note, log.Photo is not null, log.LoggedAt);
+
+    private static ExtraMealDto ToExtraDto(ExtraMeal extra) => new(
+        extra.Id,
+        extra.LogDate,
+        extra.Name,
+        extra.EnergyKcal,
+        extra.Note,
+        extra.LoggedAt,
+        extra.PortionName,
+        extra.PortionCount,
+        extra.Grams,
+        extra.ProteinG,
+        extra.CarbsG,
+        extra.FatG);
+
+    /// <summary>100 g başına değerin verilen gram için karşılığı (1 ondalık).</summary>
+    private static decimal Per(decimal per100g, decimal grams) => Math.Round(per100g * grams / 100m, 1);
+
+    private static ComparisonMealDto ToComparisonMeal(Meal meal, MealLogDto? log)
+    {
+        var detail = PlanMapping.ToDto(meal);
+        return new ComparisonMealDto(meal.Id, meal.Name, meal.Time, log, detail.Items, detail.Totals);
+    }
 
     private Guid ClientId() =>
         currentUser.ClientId ?? throw new InvalidOperationException("Bu işlem yalnızca danışan hesabıyla yapılabilir.");

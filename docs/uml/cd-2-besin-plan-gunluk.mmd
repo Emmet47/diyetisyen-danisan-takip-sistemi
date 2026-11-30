@@ -79,8 +79,31 @@ class MealLog {
   +Note: string [0..1]
   +Photo: PhotoInfo [0..1]
   +LoggedAt: DateTime
-  +Update(status: MealLogStatus, note: string) void
+  +Update(status: MealLogStatus, note: string [0..1]) void
   +AttachPhoto(photo: PhotoInfo) void
+}
+class ExtraMeal {
+  +Id: Guid
+  +LogDate: DateOnly
+  +Name: string
+  +EnergyKcal: decimal [0..1]
+  +Note: string [0..1]
+  +PortionName: string [0..1]
+  +PortionCount: decimal [0..1]
+  +Grams: decimal [0..1]
+  +ProteinG: decimal [0..1]
+  +CarbsG: decimal [0..1]
+  +FatG: decimal [0..1]
+  +LoggedAt: DateTime
+}
+class ExtraMealPortion {
+  <<record>>
+  +PortionName: string
+  +PortionCount: decimal
+  +Grams: decimal
+  +ProteinG: decimal
+  +CarbsG: decimal
+  +FatG: decimal
 }
 class Client
 class Dietitian
@@ -103,6 +126,9 @@ PlanTemplate "0..*" --> "1" Dietitian : sahibi
 FoodItem "0..*" --> "0..1" Dietitian : sahibi (boşsa ortak)
 MealLog "0..*" --> "1" Meal : planlanan öğün
 MealLog "0..*" --> "1" Client
+ExtraMeal "0..*" --> "1" Client : plan dışı yemek
+ExtraMeal ..> ExtraMealPortion : «create» (besin listesinden seçilince)
 PlanTemplate ..> NutritionPlan : «create»
 note for Meal "{xor} Bir öğün ya bir plana ya da bir şablona aittir"
 note for MealItem "Alternatif satırlar toplama katılmaz"
+note for ExtraMeal "Plan öğününe bağlı değil; porsiyon alanları ya hep dolu ya hep boş"

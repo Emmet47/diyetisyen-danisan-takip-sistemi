@@ -13,6 +13,7 @@ erDiagram
     meal_items |o--o{ meal_items : "alternatifi"
     meals ||--o{ meal_logs : "kayıtları"
     clients ||--o{ meal_logs : "öğün günlüğü"
+    clients ||--o{ extra_meals : "plan dışı yemekleri"
     dietitians {
         uuid id PK
     }
@@ -88,5 +89,20 @@ erDiagram
         varchar(200) photo_key UK "rastgele nesne anahtarı"
         varchar(10) photo_content_type "image/jpeg | image/png"
         int photo_size_bytes "<= 5 MB"
+        timestamptz logged_at
+    }
+    extra_meals {
+        uuid id PK
+        uuid client_id FK
+        date log_date
+        varchar(100) name
+        numeric(6,1) energy_kcal "0-5000, isteğe bağlı"
+        varchar(500) note
+        varchar(50) portion_name "besin listesinden seçildiyse"
+        numeric(6,2) portion_count
+        numeric(7,1) grams
+        numeric(6,1) protein_g
+        numeric(6,1) carbs_g
+        numeric(6,1) fat_g "6 porsiyon alanı ya hep dolu ya hep boş"
         timestamptz logged_at
     }

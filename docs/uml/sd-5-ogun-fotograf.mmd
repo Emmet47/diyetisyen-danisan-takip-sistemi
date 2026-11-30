@@ -2,44 +2,71 @@ sequenceDiagram
 autonumber
 actor C as Danışan
 participant APP as Mobil Uygulama (Flutter)
-participant API as :MeController
+participant API as :MeController / :MealLogsController
 participant S as :MealLogService
 participant PR as :INutritionPlanRepository
 participant LR as :IMealLogRepository
+participant FS as :IFoodSearchService
+participant FR as :IFoodItemRepository
+participant XR as :IExtraMealRepository
 participant ST as :IPhotoStorage
 participant OS@{ "type": "database", "alias": "SeaweedFS (S3)" }
 participant UOW as :IUnitOfWork
 actor D as Diyetisyen
 C->>APP: "Bugün" ekranını açar
 APP->>API: GET /api/me/meals/today
-API->>S: GetTodayAsync(clientId)
+API->>S: GetTodayAsync() — clientId JWT'den alınır
 S->>PR: GetPublishedForClientAsync(clientId)
 PR-->>S: yayımlanmış plan
+S->>LR: ListAsync(clientId, bugün, bugün)
+LR-->>S: bugünkü öğün kayıtları
 S-->>API: bugünün öğünleri + kayıt durumları
 API-->>APP: 200 OK
 C->>APP: Öğle öğününü "Kısmen yedim" işaretler, not yazar
 APP->>API: POST /api/me/meal-logs {mealId, logDate, status, note}
-API->>S: LogMealAsync(clientId, cmd)
+API->>S: LogMealAsync(cmd)
 S->>S: öğün bu danışanın yayımlanmış planında mı? (değilse 404)
 S->>LR: Add(mealLog)
 S->>UOW: SaveChangesAsync()
 API-->>APP: 201 Created {mealLogId}
 C->>APP: Fotoğraf çeker ve gönderir
 APP->>API: POST /api/me/meal-logs/{id}/photo (multipart/form-data)
-API->>S: AttachPhotoAsync(clientId, mealLogId, dosya)
+API->>S: AttachPhotoAsync(mealLogId, dosya)
 S->>S: dosya imzası JPEG/PNG mi? boyut ≤ 5 MB mi?
 alt geçersiz dosya
-  S-->>API: doğrulama hatası
-  API-->>APP: 400 "Sadece JPEG/PNG, en fazla 5 MB"
+  S-->>API: InvalidPhotoException
+  API-->>APP: 400 "Sadece JPEG/PNG, en fazla 5 MB yükleyebilirsin."
 else geçerli
   S->>ST: UploadAsync(rastgele anahtar, dosya, içerik türü)
-  ST->>OS: PUT meal-photos/{guid}.jpg (herkese kapalı bucket)
+  ST->>OS: PUT meal-photos/{clientId}/{guid}.jpg (herkese kapalı bucket)
   S->>S: mealLog.AttachPhoto(PhotoInfo)
   S->>UOW: SaveChangesAsync()
   API-->>APP: 200 OK
 end
 D->>API: GET /api/meal-logs/{id}/photo-url (web paneli)
-API->>S: GetPhotoUrlAsync(dietitianId, mealLogId) — sahiplik kontrolü
+API->>S: GetPhotoUrlAsync(mealLogId) — sahiplik kontrolü (JWT'deki diyetisyen)
 S->>ST: GetPresignedUrl(anahtar, 10 dk)
 ST-->>S: imzalı geçici bağlantı
 API-->>D: 200 {url, expiresAt}
+C->>APP: Plan dışı bir yemek eklemek için "Besin listesinden seç"e dokunur
+APP->>API: GET /api/me/foods?q=yoğurt
+API->>FS: SearchAsync("yoğurt", source: null, includeExternal: false)
+FS-->>API: ortak besinler + diyetisyenin besinleri
+API-->>APP: 200 OK {items}
+C->>APP: Besini ve 2 porsiyonu seçer
+APP->>API: POST /api/me/extra-meals {logDate, name, foodItemId, portionCount}
+API->>S: AddExtraMealAsync(cmd) — clientId JWT'den alınır
+alt ileri tarih
+  S-->>API: DomainException
+  API-->>APP: 400
+else geçerli
+  S->>FR: GetAsync(dietitianId, foodItemId) — görünmeyen besin için 404
+  S->>S: gram, kcal ve makrolar porsiyon adedinden hesaplanır
+  S->>XR: Add(extraMeal)
+  S->>UOW: SaveChangesAsync()
+  API-->>APP: 201 Created {id}
+end
+D->>API: GET /api/clients/{id}/meal-logs (web paneli)
+API->>S: GetComparisonAsync(clientId, from, to)
+S-->>API: günler: planlanan öğünler (besinler, porsiyonlar) + extraMeals
+API-->>D: 200 OK

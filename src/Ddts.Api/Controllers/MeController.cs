@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Ddts.Application.Appointments;
 using Ddts.Application.Clients;
+using Ddts.Application.Foods;
 using Ddts.Application.MealLogs;
 using Ddts.Application.Measurements;
 using Ddts.Application.Notifications;
@@ -25,6 +26,7 @@ public sealed class MeController(
     IMeasurementService measurementService,
     IPlanService planService,
     IMealLogService mealLogService,
+    IFoodSearchService foodSearchService,
     IAppointmentService appointmentService,
     INotificationService notificationService) : ControllerBase
 {
@@ -75,6 +77,49 @@ public sealed class MeController(
             new LogMealCommand(request.MealId!.Value, request.LogDate!.Value, request.Status!.Value, request.Note),
             cancellationToken);
         return Created($"/api/me/meal-logs/{id}", new IdResponse(id));
+    }
+
+    /// <summary>
+    /// Plan dışı yemek eklerken seçilecek besin listesi: ortak besinler ve bağlı olduğu diyetisyenin kendi besinleri
+    /// (salt okunur). q boşsa en fazla 100 besin gelir; dış kaynaklarda aranmaz. Değerler 100 g içindir; porsiyon
+    /// adı ve gramı da gelir.
+    /// </summary>
+    [HttpGet("foods")]
+    [ProducesResponseType(typeof(FoodSearchResult), StatusCodes.Status200OK)]
+    public async Task<ActionResult<FoodSearchResult>> Foods([FromQuery] string? q, CancellationToken cancellationToken) =>
+        Ok(await foodSearchService.SearchAsync(q, null, false, cancellationToken));
+
+    /// <summary>Kendi eklediği plan dışı yemekler (varsayılan son 7 gün, en fazla 31 gün).</summary>
+    [HttpGet("extra-meals")]
+    [ProducesResponseType(typeof(IReadOnlyList<ExtraMealDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ExtraMealDto>>> ExtraMeals(
+        [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken cancellationToken) =>
+        Ok(await mealLogService.ListMyExtraMealsAsync(from, to, cancellationToken));
+
+    /// <summary>
+    /// Planında olmayan bir yemek ekler (ör. "Simit", isteğe bağlı tahmini kcal). Bugün ya da geçmiş bir gün; aynı gün
+    /// birden çok yemek eklenebilir. Diyetisyen bunu planlanan–gerçekleşen karşılaştırmasında görür.
+    /// </summary>
+    [HttpPost("extra-meals")]
+    [ProducesResponseType(typeof(IdResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<IdResponse>> AddExtraMeal(AddExtraMealRequest request, CancellationToken cancellationToken)
+    {
+        var id = await mealLogService.AddExtraMealAsync(
+            new AddExtraMealCommand(
+                request.LogDate!.Value, request.Name!, request.EnergyKcal, request.Note, request.FoodItemId, request.PortionCount),
+            cancellationToken);
+        return Created($"/api/me/extra-meals/{id}", new IdResponse(id));
+    }
+
+    /// <summary>Kendi eklediği plan dışı yemeği siler; başkasınınki ya da olmayan 404.</summary>
+    [HttpDelete("extra-meals/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteExtraMeal(Guid id, CancellationToken cancellationToken)
+    {
+        await mealLogService.DeleteExtraMealAsync(id, cancellationToken);
+        return NoContent();
     }
 
     /// <summary>Kaydın durumunu ve notunu günceller.</summary>
@@ -179,6 +224,19 @@ public sealed record LogMealRequest(
     [Required] DateOnly? LogDate,
     [Required] MealLogStatus? Status,
     [StringLength(500)] string? Note);
+
+/// <summary>
+/// Plan dışı yemek: logDate yyyy-aa-gg, name 1–100 karakter, energyKcal 0–5000 (isteğe bağlı), note en fazla 500.
+/// Besin listesinden seçildiyse foodItemId ve portionCount (0,01–100) gönderilir; gram ve makrolar sunucuda
+/// hesaplanır, energyKcal boşsa enerji de.
+/// </summary>
+public sealed record AddExtraMealRequest(
+    [Required] DateOnly? LogDate,
+    [Required, StringLength(ExtraMeal.MaxNameLength, MinimumLength = 1)] string? Name,
+    [Range(0, 5000)] decimal? EnergyKcal,
+    [StringLength(ExtraMeal.MaxNoteLength)] string? Note,
+    Guid? FoodItemId = null,
+    [Range(0.01, 100)] decimal? PortionCount = null);
 
 public sealed record UpdateMealLogRequest([Required] MealLogStatus? Status, [StringLength(500)] string? Note);
 

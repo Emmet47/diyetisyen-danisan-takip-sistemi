@@ -50,7 +50,7 @@
 | PUT · DELETE | /api/clients/{id}/measurements/{measurementId} | Diyetisyen | Ölçüm düzeltme / silme |
 | GET | /api/clients/{id}/progress?from=&to= | Diyetisyen | İlerleme paneli verisi (FR-K1, FR-K3) |
 | GET | /api/clients/{id}/report.pdf?from=&to= | Diyetisyen | PDF rapor (FR-K2) |
-| GET | /api/clients/{id}/meal-logs?from=&to= | Diyetisyen | Planlanan–gerçekleşen öğünler (FR-G3) |
+| GET | /api/clients/{id}/meal-logs?from=&to= | Diyetisyen | Planlanan–gerçekleşen öğünler (FR-G3); her günde danışanın plan dışı eklediği yemekler `extraMeals` olarak gelir; her planlı öğünde planlanan besinler (`items`) ve öğün toplamı (`totals`) da bulunur |
 | GET | /api/meal-logs/{id}/photo-url | Diyetisyen, Danışan | 10 dakika geçerli fotoğraf bağlantısı (sahiplik kontrolüyle) |
 
 **Diyetisyen: besin, enerji, plan ve şablon**
@@ -88,9 +88,12 @@
 | --- | --- | --- | --- |
 | GET | /api/me/profile | Danışan | Kendi profili |
 | GET | /api/me/plan | Danışan | Yayımlanmış planı (FR-E5) |
-| GET | /api/me/meals/today | Danışan | Bugünkü öğünler ve kayıt durumları |
+| GET | /api/me/meals/today | Danışan | Bugünkü öğünler, kayıt durumları ve bugün eklenen plan dışı yemekler (`extraMeals`) |
 | GET · POST | /api/me/meal-logs | Danışan | Öğün kayıtları / yeni kayıt (FR-G1) |
 | PUT | /api/me/meal-logs/{id} | Danışan | Kaydı günceller |
+| GET | /api/me/foods?q= | Danışan | Plan dışı yemek için besin listesi: ortak besinler + diyetisyenin besinleri (salt okunur, dış kaynak yok); `items` içinde 100 g değerleri, porsiyon adı ve gramı |
+| GET · POST | /api/me/extra-meals | Danışan | Plan dışı yemekler (varsayılan son 7 gün) / yeni yemek ekler: `{ logDate, name, energyKcal?, note?, foodItemId?, portionCount? }`, ileri tarih 400, `energyKcal` 0–5000. `foodItemId` (besin listesinden seçildiyse) ile `portionCount` (0,01–100) gelirse gram ve makrolar sunucuda hesaplanır; `energyKcal` boşsa enerji de. Yanıt/listelerde `portionName, portionCount, grams, proteinG, carbsG, fatG` dolu gelir (elle yazılan yemekte null) |
+| DELETE | /api/me/extra-meals/{id} | Danışan | Kendi eklediği plan dışı yemeği siler (başkasınınki 404) |
 | POST | /api/me/meal-logs/{id}/photo | Danışan | Fotoğraf yükler, multipart/form-data (FR-G2) |
 | GET | /api/me/measurements | Danışan | Ölçüm geçmişi (FR-C4) |
 | GET | /api/me/available-slots?date= | Danışan | Boş slotlar (FR-I1) |

@@ -44,6 +44,8 @@ public sealed class DdtsDbContext(DbContextOptions<DdtsDbContext> options) : DbC
 
     public DbSet<MealLog> MealLogs => Set<MealLog>();
 
+    public DbSet<ExtraMeal> ExtraMeals => Set<ExtraMeal>();
+
     public DbSet<Appointment> Appointments => Set<Appointment>();
 
     public DbSet<Notification> Notifications => Set<Notification>();
