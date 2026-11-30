@@ -12,6 +12,8 @@ systemBoundary DDTS["Danışan Mobil Uygulaması"]
   UC30("UC-30 Randevuyu Ertele veya İptal Et")
   UC31("UC-31 Bildirimleri ve İzinleri Yönet")
   UC32("UC-32 Hatırlatma Gönder")
+  UC33("UC-33 Plan Dışı Yemek Ekle")
+  UC34("UC-34 Besin Listesinden Seç")
 end
 Danisan -- UC25
 Danisan -- UC26
@@ -19,6 +21,8 @@ Danisan -- UC28
 Danisan -- UC29
 Danisan -- UC30
 Danisan -- UC31
+Danisan -- UC33
 UC27 ..>:extend UC26
+UC34 ..>:extend UC33
 Zamanlayici -- UC32
 UC32 -- Bildirim
