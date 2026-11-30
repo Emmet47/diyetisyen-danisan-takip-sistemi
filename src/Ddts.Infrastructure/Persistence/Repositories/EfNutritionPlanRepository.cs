@@ -33,6 +33,9 @@ public sealed class EfNutritionPlanRepository(DdtsDbContext db) : INutritionPlan
         await db.NutritionPlans
             .AsNoTracking()
             .Include(p => p.Meals)
+            .ThenInclude(m => m.Items)
+            .ThenInclude(i => i.FoodItem)
+            .AsSplitQuery()
             .Where(p => p.ClientId == clientId && p.Status != PlanStatus.Draft)
             .ToListAsync(cancellationToken);
 

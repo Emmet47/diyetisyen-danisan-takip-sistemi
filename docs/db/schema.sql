@@ -230,6 +230,27 @@ CREATE TABLE meal_logs (
 );
 CREATE INDEX ix_meal_logs_client_date ON meal_logs (client_id, log_date);
 
+-- Danışanın planında olmayan, kendi eklediği yemekler (plan dışı öğün). Bir plan öğününe bağlı değildir;
+-- aynı gün istenildiği kadar eklenebilir. Diyetisyen planlanan–gerçekleşen karşılaştırmasında görür.
+CREATE TABLE extra_meals (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id    uuid NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    log_date     date NOT NULL,
+    name         varchar(100) NOT NULL,
+    energy_kcal  numeric(6,1) CHECK (energy_kcal BETWEEN 0 AND 5000),   -- danışanın tahmini, isteğe bağlı
+    note         varchar(500),
+    -- Besin listesinden seçildiyse porsiyon ayrıntısı (kayıt anındaki değerler); elle yazıldıysa altısı da boş
+    portion_name   varchar(50),
+    portion_count  numeric(6,2),
+    grams          numeric(7,1),
+    protein_g      numeric(6,1),
+    carbs_g        numeric(6,1),
+    fat_g          numeric(6,1),
+    logged_at    timestamptz NOT NULL DEFAULT now(),
+    CHECK (num_nonnulls(portion_name, portion_count, grams, protein_g, carbs_g, fat_g) IN (0, 6))
+);
+CREATE INDEX ix_extra_meals_client_date ON extra_meals (client_id, log_date);
+
 -- ---------------------------------------------------------------------
 -- I. Randevular
 -- ---------------------------------------------------------------------
